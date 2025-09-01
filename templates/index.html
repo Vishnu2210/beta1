@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BetaOne - AI-Powered Digital Stethoscope</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
+    <style>
+        .gradient-bg { 
+            background: linear-gradient(135deg, #e6f0ff 0%, #f0f7ff 100%);
+        }
+        .royal-pink { background-color: #db2777; }
+        .royal-pink-text { color: #db2777; }
+        .waveform-container { height: 200px; }
+        
+        /* Serial Monitor Styles */
+        #serial-monitor-content {
+            background-color: #1a202c; 
+            color: #cbd5e0; 
+            font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+            font-size: 0.75rem; 
+            height: 180px; 
+            overflow-y: hidden;
+            border-radius: 0.5rem; 
+            padding: 0.75rem;
+            display: flex;
+            flex-direction: column-reverse;
+            box-shadow: inset 0 2px 10px rgba(0,0,0,0.3);
+        }
+        .serial-line {
+            padding: 2px 0;
+            opacity: 1;
+            transition: opacity 1.5s ease-out;
+        }
+        .serial-line.fade {
+            opacity: 0.4;
+        }
+        
+        /* Heatmap Matrix Styles */
+        .heatmap-matrix {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 6px;
+            margin-top: 10px;
+        }
+        .heatmap-cell {
+            width: 50px;
+            height: 50px;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            font-size: 12px;
+            color: white;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.15);
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.5);
+        }
+        
+        /* Lung Segment Styles */
+        .lung-segment {
+            fill: rgba(147, 197, 253, 0.3);
+            stroke: rgba(79, 70, 229, 0.6);
+            stroke-width: 1.5;
+            transition: all 0.4s ease;
+            filter: url(#shadow);
+        }
+        .lung-segment.active {
+            stroke: #db2777;
+            stroke-width: 2.5;
+            filter: url(#glow);
+        }
+        
+        /* Mic Button Styles */
+        .mic-btn {
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .mic-btn.active {
+            background-color: #db2777;
+            color: white;
+            border-color: #db2777;
+            transform: translateY(-2px);
+            box-shadow: 0 6px 12px rgba(219, 39, 119, 0.3);
+        }
+        
+        /* 3D Card Effect */
+        .card-3d {
+            border-radius: 16px;
+            background: white;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1), 0 1px 8px rgba(0, 0, 0, 0.05);
+            transition: all 0.3s ease;
+        }
+        .card-3d:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 15px 35px rgba(0, 0, 0, 0.1), 0 5px 15px rgba(0, 0, 0, 0.07);
+        }
+        
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #c5c5c5;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #a8a8a8;
+        }
+    </style>
+</head>
+<body class="gradient-bg min-h-screen font-sans">
+    <div class="container mx-auto px-4 py-6">
+        <!-- Header -->
+        <header class="flex flex-col md:flex-row justify-between items-center mb-8">
+            <div class="flex items-center mb-4 md:mb-0">
+                <div class="w-12 h-12 rounded-full royal-pink flex items-center justify-center mr-4 shadow-lg">
+                    <i class="fas fa-lungs text-white text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="text-3xl font-bold royal-pink-text">BetaOne</h1>
+                    <p class="text-sm text-gray-600">Advanced Lung Sound Analysis</p>
+                </div>
+            </div>
+            <div class="flex space-x-4">
+                <div class="relative">
+                    <select class="appearance-none bg-white border border-pink-500 rounded-full py-2 pl-4 pr-8 text-gray-700 shadow-sm focus:ring-2 focus:ring-pink-300">
+                        <option>Select Patient</option>
+                        <option>John Doe (ID: P-1245)</option>
+                        <option>Jane Smith (ID: P-1246)</option>
+                    </select>
+                    <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-gray-700">
+                        <i class="fas fa-chevron-down"></i>
+                    </div>
+                </div>
+                <button class="bg-white text-pink-600 border border-pink-500 rounded-full px-4 py-2 flex items-center hover:bg-pink-50 transition shadow-sm">
+                    <i class="fas fa-user-plus mr-2"></i> New Patient
+                </button>
+            </div>
+        </header>
+        
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- Left Column -->
+            <div class="lg:col-span-1 space-y-6">
+                <div class="card-3d p-6">
+                    <h2 class="text-xl font-semibold mb-4 royal-pink-text">Hardware Connection</h2>
+                    <div class="space-y-4">
+                        <div>
+                            <label for="port-select" class="block text-sm font-medium text-gray-700 mb-1">Select Port</label>
+                            <select id="port-select" class="w-full bg-white border border-gray-300 rounded-md py-2 px-3 shadow-sm"></select>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <span class="font-medium">Status:</span>
+                            <span id="connection-status-badge" class="px-3 py-1 rounded-full text-sm font-medium bg-gray-400 text-white">
+                                <i class="fas fa-circle text-xs mr-1"></i> Idle
+                            </span>
+                        </div>
+                        <div class="flex space-x-2">
+                            <button id="connect-btn" class="flex-1 royal-pink text-white py-2 px-4 rounded-lg flex items-center justify-center hover:bg-pink-700 transition shadow-md">
+                                <i class="fas fa-plug mr-2"></i> Connect
+                            </button>
+                            <button id="disconnect-btn" class="flex-1 bg-gray-200 text-gray-700 py-2 px-4 rounded-lg hover:bg-gray-300 transition shadow-sm" disabled>
+                                <i class="fas fa-times-circle mr-2"></i> Disconnect
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="card-3d p-6">
+                    <h2 class="text-xl font-semibold mb-4 royal-pink-text">Lung Segment Mics</h2>
+                    <div class="mic-grid grid grid-cols-2 gap-3"></div>
+                    <div class="flex justify-between items-center mt-4 pt-4 border-t border-gray-200">
+                        <span class="font-medium">Selected Mic:</span>
+                        <span id="selected-mic-display" class="px-3 py-1 rounded-full text-sm font-medium bg-gray-300 text-white">None</span>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Middle Column -->
+            <div class="lg:col-span-1">
+                <div class="card-3d p-6 h-full flex flex-col">
+                    <h2 class="text-xl font-semibold mb-4 royal-pink-text">Lung Segmentation Map</h2>
+                    <div class="flex-grow flex justify-center items-center">
+                        <svg viewBox="0 0 800 500" xmlns="http://www.w3.org/2000/svg" class="w-full h-full">
+                            <!-- SVG Filters for 3D effect -->
+                            <defs>
+                                <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+                                    <feGaussianBlur in="SourceAlpha" stdDeviation="3" />
+                                    <feOffset dx="2" dy="2" result="offsetblur"/>
+                                    <feFlood flood-color="rgba(0,0,0,0.3)"/>
+                                    <feComposite in2="offsetblur" operator="in"/>
+                                    <feMerge>
+                                        <feMergeNode/>
+                                        <feMergeNode in="SourceGraphic"/>
+                                    </feMerge>
+                                </filter>
+                                <filter id="glow">
+                                    <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+                                    <feMerge>
+                                        <feMergeNode in="coloredBlur"/>
+                                        <feMergeNode in="SourceGraphic"/>
+                                    </feMerge>
+                                </filter>
+                            </defs>
+                            
+                            <!-- Right Lung (4 segments) -->
+                            <g id="right-lung">
+                                <!-- Right Upper Lobe -->
+                                <path id="segment-1" class="lung-segment" d="M300,120 C270,140 250,170 260,200 C270,230 290,240 320,230 C350,220 360,190 350,160 C340,130 320,120 300,120 Z" />
+                                <!-- Right Middle Lobe -->
+                                <path id="segment-2" class="lung-segment" d="M320,230 C340,240 350,260 340,280 C330,300 310,310 290,300 C270,290 260,270 270,250 C280,230 300,220 320,230 Z" />
+                                <!-- Right Lower Lobe (Superior) -->
+                                <path id="segment-3" class="lung-segment" d="M290,300 C270,310 260,330 270,350 C280,370 300,380 320,370 C340,360 350,340 340,320 C330,300 310,290 290,300 Z" />
+                                <!-- Right Lower Lobe (Basal) -->
+                                <path id="segment-4" class="lung-segment" d="M270,350 C250,360 240,380 250,400 C260,420 280,430 300,420 C320,410 330,390 320,370 C310,350 290,340 270,350 Z" />
+                            </g>
+                            
+                            <!-- Left Lung (4 segments) -->
+                            <g id="left-lung">
+                                <!-- Left Upper Lobe -->
+                                <path id="segment-5" class="lung-segment" d="M500,120 C530,140 550,170 540,200 C530,230 510,240 480,230 C450,220 440,190 450,160 C460,130 480,120 500,120 Z" />
+                                <!-- Lingula -->
+                                <path id="segment-6" class="lung-segment" d="M480,230 C460,240 450,260 460,280 C470,300 490,310 510,300 C530,290 540,270 530,250 C520,230 500,220 480,230 Z" />
+                                <!-- Left Lower Lobe (Superior) -->
+                                <path id="segment-7" class="lung-segment" d="M510,300 C530,310 540,330 530,350 C520,370 500,380 480,370 C460,360 450,340 460,320 C470,300 490,290 510,300 Z" />
+                                <!-- Left Lower Lobe (Basal) -->
+                                <path id="segment-8" class="lung-segment" d="M530,350 C550,360 560,380 550,400 C540,420 520,430 500,420 C480,410 470,390 480,370 C490,350 510,340 530,350 Z" />
+                            </g>
+                            
+                            <!-- Labels for lung segments -->
+                            <g class="segment-labels" font-size="16" fill="#333" text-anchor="middle" font-weight="bold">
+                                <!-- Right lung labels -->
+                                <text x="310" y="170">R1</text>
+                                <text x="310" y="260">R2</text>
+                                <text x="300" y="330">R3</text>
+                                <text x="280" y="390">R4</text>
+                                
+                                <!-- Left lung labels -->
+                                <text x="490" y="170">L1</text>
+                                <text x="490" y="260">L2</text>
+                                <text x="500" y="330">L3</text>
+                                <text x="520" y="390">L4</text>
+                            </g>
+                        </svg>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Right Column -->
+            <div class="lg:col-span-1 space-y-6">
+                <div class="card-3d p-6">
+                    <h2 class="text-xl font-semibold royal-pink-text mb-4">Live Waveform</h2>
+                    <div class="waveform-container">
+                        <canvas id="waveformChart"></canvas>
+                    </div>
+                </div>
+                
+                <div class="card-3d p-6">
+                    <h2 class="text-xl font-semibold royal-pink-text mb-4">Heatmap Matrix</h2>
+                    <div class="heatmap-matrix" id="heatmap-matrix"></div>
+                </div>
+                
+                <div class="card-3d p-6">
+                    <div class="flex justify-between items-center mb-3">
+                        <h2 class="text-xl font-semibold royal-pink-text">Serial Monitor</h2>
+                        <button id="clear-monitor-btn" class="text-sm bg-gray-200 text-gray-600 px-3 py-1 rounded-full hover:bg-gray-300 transition">
+                            <i class="fas fa-broom mr-1"></i> Clear
+                        </button>
+                    </div>
+                    <div id="serial-monitor-content"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const socket = io();
+            let selectedMic = null;
+            let latestData = {};
+            const micGrid = document.querySelector('.mic-grid');
+            const portSelect = document.getElementById('port-select');
+            const connectBtn = document.getElementById('connect-btn');
+            const disconnectBtn = document.getElementById('disconnect-btn');
+            const statusBadge = document.getElementById('connection-status-badge');
+            const serialMonitor = document.getElementById('serial-monitor-content');
+            const clearMonitorBtn = document.getElementById('clear-monitor-btn');
+            const heatmapMatrix = document.getElementById('heatmap-matrix');
+            
+            const ctx = document.getElementById('waveformChart').getContext('2d');
+            const waveformChart = new Chart(ctx, { 
+                type: 'line', 
+                data: { 
+                    labels: Array.from({length: 100}, (_, i) => i),
+                    datasets: [{ 
+                        data: Array(100).fill(0), 
+                        borderColor: '#db2777', 
+                        borderWidth: 2, 
+                        fill: false,
+                        tension: 0.4,
+                        pointRadius: 0
+                    }] 
+                }, 
+                options: { 
+                    responsive: true, 
+                    maintainAspectRatio: false, 
+                    scales: { 
+                        y: { 
+                            min: -1, 
+                            max: 1,
+                            grid: { color: 'rgba(0, 0, 0, 0.1)' }
+                        }, 
+                        x: { 
+                            display: false,
+                            grid: { display: false }
+                        } 
+                    }, 
+                    plugins: { 
+                        legend: { display: false },
+                        tooltip: { enabled: false }
+                    }, 
+                    animation: { duration: 0 },
+                    interaction: { intersect: false }
+                } 
+            });
+
+            // Create mic buttons for 8 segments
+            const micLabels = ['R Upper', 'R Middle', 'R Lower(S)', 'R Lower(B)', 'L Upper', 'L Lingula', 'L Lower(S)', 'L Lower(B)'];
+            for (let i = 1; i <= 8; i++) {
+                const micBtn = document.createElement('button');
+                micBtn.className = 'mic-btn bg-white border border-pink-600 rounded-lg p-3 flex flex-col items-center justify-center';
+                micBtn.innerHTML = `
+                    <div class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center mb-2">
+                        <i class="fas fa-microphone text-gray-500"></i>
+                    </div>
+                    <span class="font-medium text-sm">Mic ${i}</span>
+                    <span class="text-xs text-gray-500">${micLabels[i-1]}</span>
+                `;
+                micBtn.dataset.micId = i;
+                micBtn.addEventListener('click', () => selectMic(i));
+                micGrid.appendChild(micBtn);
+            }
+
+            // Create heatmap matrix for 8 mics
+            for (let i = 1; i <= 8; i++) {
+                const cell = document.createElement('div');
+                cell.className = 'heatmap-cell';
+                cell.id = `heatmap-cell-${i}`;
+                cell.textContent = `M${i}`;
+                heatmapMatrix.appendChild(cell);
+            }
+
+            function selectMic(micId) {
+                if (selectedMic) {
+                    document.querySelector(`.mic-btn[data-mic-id="${selectedMic}"]`).classList.remove('active');
+                    document.getElementById(`segment-${selectedMic}`).classList.remove('active');
+                }
+                selectedMic = micId;
+                document.querySelector(`.mic-btn[data-mic-id="${micId}"]`).classList.add('active');
+                document.getElementById(`segment-${micId}`).classList.add('active');
+                document.getElementById('selected-mic-display').textContent = `Mic ${micId}`;
+                updateWaveform();
+            }
+
+            function updateWaveform() { 
+                if (selectedMic && latestData.waveforms && latestData.waveforms[`mic_${selectedMic}`]) { 
+                    waveformChart.data.datasets[0].data = latestData.waveforms[`mic_${selectedMic}`]; 
+                    waveformChart.update('none'); 
+                } 
+            }
+            
+            function updateHeatmap() {
+                if (!latestData.heatmap) return;
+                
+                // Update lung segment colors
+                for (let i = 1; i <= 8; i++) {
+                    const segment = document.getElementById(`segment-${i}`);
+                    if (segment) {
+                        const value = latestData.heatmap[`mic_${i}`] || 0;
+                        segment.style.fill = valueToHslColor(value);
+                    }
+                }
+                
+                // Update heatmap matrix
+                for (let i = 1; i <= 8; i++) {
+                    const value = latestData.heatmap[`mic_${i}`] || 0;
+                    const cell = document.getElementById(`heatmap-cell-${i}`);
+                    if (cell) {
+                        cell.style.backgroundColor = valueToHslColor(value);
+                        cell.textContent = value.toFixed(2);
+                        
+                        // Add a subtle pulsing animation for values above 0.7
+                        if (value > 0.7) {
+                            cell.style.animation = 'pulse 2s infinite';
+                        } else {
+                            cell.style.animation = 'none';
+                        }
+                    }
+                }
+            }
+            
+            function valueToHslColor(value) {
+                // Value from 0 to 1, map to blue (240) -> green (120) -> red (0)
+                let hue;
+                if (value < 0.5) {
+                    // Blue to Green: 240 -> 120
+                    hue = 240 - (value * 2 * 120);
+                } else {
+                    // Green to Red: 120 -> 0
+                    hue = 120 - ((value - 0.5) * 2 * 120);
+                }
+                const saturation = 90;
+                const lightness = 50 - (value * 15);
+                return `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+            }
+            
+            function addSerialMessage(message) {
+                const line = document.createElement('div');
+                line.className = 'serial-line';
+                line.textContent = '> ' + message;
+                
+                // Add to the top of the monitor (reverse column)
+                serialMonitor.insertBefore(line, serialMonitor.firstChild);
+                
+                // Limit to 15 lines
+                if (serialMonitor.children.length > 15) {
+                    serialMonitor.removeChild(serialMonitor.lastChild);
+                }
+                
+                // Fade out older messages
+                setTimeout(() => {
+                    line.classList.add('fade');
+                }, 3000);
+            }
+            
+            clearMonitorBtn.addEventListener('click', () => { 
+                serialMonitor.innerHTML = ''; 
+                addSerialMessage('Monitor cleared');
+            });
+            
+            async function populatePorts() { 
+                try { 
+                    const response = await fetch('/api/ports');
+                    const data = await response.json(); 
+                    portSelect.innerHTML = ''; 
+                    data.ports.forEach(p => { 
+                        const option = document.createElement('option'); 
+                        option.value = p.port; 
+                        option.textContent = `${p.port} - ${p.description}`; 
+                        portSelect.appendChild(option); 
+                    }); 
+                    
+                    // Auto-select simulated mode if no ports available
+                    if (data.ports.length === 0) {
+                        const simOption = document.createElement('option');
+                        simOption.value = 'SIMULATED';
+                        simOption.textContent = 'SIMULATED - Run in Simulation Mode';
+                        portSelect.appendChild(simOption);
+                    }
+                } catch(e) { 
+                    console.error("Failed to fetch ports:", e);
+                    addSerialMessage('Error fetching available ports');
+                } 
+            }
+            
+            connectBtn.addEventListener('click', () => {
+                if (portSelect.value) {
+                    socket.emit('connect_port', { port: portSelect.value });
+                    addSerialMessage(`Connecting to ${portSelect.value}...`);
+                    statusBadge.innerHTML = `<i class="fas fa-circle-notch fa-spin text-xs mr-1"></i> Connecting`;
+                    statusBadge.className = 'px-3 py-1 rounded-full text-sm font-medium bg-yellow-100 text-yellow-800';
+                }
+            });
+            
+            disconnectBtn.addEventListener('click', () => { 
+                socket.emit('disconnect_port'); 
+                addSerialMessage('Disconnecting from port...');
+            });
+
+            socket.on('connection_status', (data) => {
+                if (data.status === 'connected') {
+                    statusBadge.innerHTML = `<i class="fas fa-circle text-xs mr-1"></i> Connected`;
+                    statusBadge.className = 'px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-800';
+                    addSerialMessage(`Successfully connected to ${data.port}`);
+                    addSerialMessage('Waiting for data...');
+                    connectBtn.disabled = true;
+                    disconnectBtn.disabled = false;
+                } else if (data.status === 'failed') {
+                    statusBadge.innerHTML = `<i class="fas fa-exclamation-triangle text-xs mr-1"></i> Failed`;
+                    statusBadge.className = 'px-3 py-1 rounded-full text-sm font-medium bg-red-100 text-red-800';
+                    addSerialMessage(`Connection failed: ${data.error}`);
+                } else {
+                    statusBadge.innerHTML = `<i class="fas fa-circle text-xs mr-1"></i> Disconnected`;
+                    statusBadge.className = 'px-3 py-1 rounded-full text-sm font-medium bg-gray-400 text-white';
+                    addSerialMessage('Disconnected from port');
+                    connectBtn.disabled = false;
+                    disconnectBtn.disabled = true;
+                }
+            });
+
+            socket.on('update_data', (jsonData) => { 
+                try {
+                    latestData = JSON.parse(jsonData); 
+                    updateWaveform(); 
+                    updateHeatmap();
+                    addSerialMessage('Data received: ' + Object.keys(latestData.heatmap || {}).length + ' values updated');
+                } catch (e) {
+                    addSerialMessage('Error parsing data: ' + e.message);
+                }
+            });
+            
+            socket.on('serial_data', (msg) => {
+                addSerialMessage(msg.data);
+            });
+
+            // Add CSS animation for pulsing effect
+            const style = document.createElement('style');
+            style.textContent = `
+                @keyframes pulse {
+                    0% { transform: scale(1); }
+                    50% { transform: scale(1.05); }
+                    100% { transform: scale(1); }
+                }
+            `;
+            document.head.appendChild(style);
+
+            populatePorts();
+            selectMic(1);
+            addSerialMessage('System initialized. Ready to connect.');
+        });
+    </script>
+</body>
+</html>
